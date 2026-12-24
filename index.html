@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>文件整理规划器 v1.0 · 离线预览</title>
+<style>
+:root{font-family:system-ui,"Microsoft YaHei UI","PingFang SC",sans-serif;color:#1a2833;background:#eef4f6;font-size:15px;line-height:1.55}
+*{box-sizing:border-box} body{margin:0} main{max-width:1260px;margin:auto;padding:24px 16px 56px}
+header{background:#173f45;color:white;border-radius:18px;padding:24px 28px;margin-bottom:14px}
+header h1{margin:0;font-size:clamp(24px,3.6vw,34px)} header p{margin:.5em 0 0;color:#dfeded}
+.badge{display:inline-block;background:#ffe0a2;color:#503b12;border-radius:999px;padding:4px 12px;margin-bottom:6px;font-weight:700}
+.panel{background:white;border:1px solid #dce7e8;border-radius:14px;padding:18px;margin-bottom:14px}
+h2{font-size:19px;margin:0 0 12px}p{margin:6px 0 12px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,select,.pick{font:inherit;padding:8px 13px;border:1px solid #9caeb1;border-radius:8px;background:#fff;color:#172c30;cursor:pointer}
+.pick,.primary{background:#0c6868;border-color:#0c6868;color:#fff;font-weight:700}
+button:disabled{opacity:.5;cursor:not-allowed}input[type=file]{max-width:100%;font:inherit;border:1px solid #cadadb;padding:8px;border-radius:8px}
+label{display:block;font-weight:650}label select{font-weight:400}
+.inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin:12px 0}
+.inputBlock{border:1px solid #dce5e8;border-radius:10px;padding:12px}.inputBlock input{display:block;margin-top:8px;width:100%}
+.small{font-size:13px;color:#455c63}.err{color:#872d1a;background:#fff1e8;padding:10px;border-radius:8px;white-space:pre-wrap}.ok{color:#285954}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:9px;margin:16px 0}
+.metric{background:#eff7f8;padding:12px;border-radius:9px}.metric strong{display:block;font-size:22px;word-break:break-word}.metric span{font-size:13px;color:#435c65}
+.tableWrap{overflow:auto;border:1px solid #e0e7e9;border-radius:10px;max-height:72vh}table{border-collapse:collapse;width:100%;font-size:13px;min-width:880px}th,td{padding:10px 8px;border-bottom:1px solid #e6edef;text-align:left;vertical-align:top}th{position:sticky;top:0;background:#e8f1f3;z-index:1}td{white-space:pre-wrap;overflow-wrap:anywhere}td.path{font-family:ui-monospace,Consolas,monospace;min-width:180px}td.review{color:#974019}td.clear{color:#285954}.pager{justify-content:flex-end;margin-top:10px}
+details summary{font-weight:650;cursor:pointer}details p{margin:8px 0}.mono{font-family:ui-monospace,Consolas,monospace}
+</style>
+</head>
+<body><main>
+<header><span class="badge">仍未执行 · 仅制定计划</span><h1>文件整理规划器 v1.0</h1><p>先看清，再决定。只读文件名、路径、大小和浏览器提供的修改时间。本工具不打开文件内容，不会移动、删除、重命名或上传文件。</p></header>
+<section class="panel">
+<h2>① 选择要预览的范围</h2>
+<p class="small">使用 Chrome / Edge 的文件夹选择器时，浏览器会列出所选文件；不含空文件夹。也可只选择多个文件。两种选择是分别替换，不累加，也不扫描其他目录。</p>
+<div class="inputs">
+<div class="inputBlock"><label for="folderInput">选择一个文件夹（含浏览器列出的子文件）</label><input id="folderInput" type="file" webkitdirectory multiple></div>
+<div class="inputBlock"><label for="filesInput">选择若干文件（不获取实际父目录）</label><input id="filesInput" type="file" multiple></div>
+</div>
+<div class="controls"><label>拟整理规则 <select id="groupMode"><option value="type">按扩展名类型</option><option value="date">按修改时间 UTC 年月</option><option value="type-date">先类型，再修改时间 UTC 年月</option></select></label><button id="clearSelection" type="button">清空本次预览</button><button id="exportPlan" type="button" class="primary" disabled>下载完整 JSON 计划（未执行）</button></div>
+<p id="statusText" class="small" role="status" aria-live="polite">尚未选择文件。</p>
+<p id="errorText" class="err" role="alert" hidden></p>
+<p class="small">计划目标是一个假设的<strong>新空目录</strong>内的相对路径。工具不知道您电脑上的实际目标是否已有文件，无权覆盖任何文件。不要盲目按计划移动文件。</p>
+</section>
+<section class="panel">
+<h2>② 结果预览 · 仍未执行</h2>
+<div class="metrics">
+<div class="metric"><strong id="metricFiles">0</strong><span>选中记录</span></div><div class="metric"><strong id="metricBytes">0</strong><span>逻辑字节总数（精确）</span></div><div class="metric"><strong id="metricReview">0</strong><span>需要人工核查</span></div><div class="metric"><strong id="metricClear">0</strong><span>未发现规则风险（非安全保证）</span></div>
+</div>
+<div class="controls"><label>显示 <select id="viewMode"><option value="all">全部记录</option><option value="review">仅人工核查</option><option value="clear">仅未发现规则风险</option></select></label><span id="pageInfo" class="small">暂无记录</span></div>
+<p class="small">同名提示与目标冲突不同；相同名字在不同目标目录可能不冲突。Windows 近似比较可能扩大或遗漏真实冲突。每页最多 200 条，JSON 始终包含全部记录。</p>
+<div class="tableWrap"><table aria-label="文件整理预览"><thead><tr><th>编号</th><th>原始相对路径</th><th>大小（字节）</th><th>修改时间 UTC / 类型</th><th>目标建议（未执行）</th><th>规则核查</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="controls pager"><button id="prevPage" type="button" disabled>上一页</button><button id="nextPage" type="button" disabled>下一页</button></div>
+</section>
+<section class="panel"><details><summary>③ 使用范围和限制</summary>
+<p>只按文件名最后一个扩展名分类，不读内容，不验证类型、文件真实性、重复内容或是否为系统文件。分类未知扩展名为 others，以点开头且没有其他点、尾点或无点为 no_extension；例如 <span class="mono">.gitignore</span> 不视为有扩展名。时间只用 File.lastModified 浏览器值的 UTC 年月，非创建日期，也不证明真实修改时间。普通多文件选择没有原目录，不能用来区分同名文件的真实位置。</p>
+<p>不自动整理、不另存实际文件。仅识别被选元数据内部的同名、重复相对路径、建议目标冲突和常见 Windows 名称风险。大小是文件逻辑字节相加（重复记录仍计入），不是磁盘占用。浏览器可能忽略系统、隐藏、符号链接、空目录或无权限文件，不能保证遍历完整。实际目标是否已存在、大小写规则、长路径及系统权限、短文件名别名、规范化不能检测。</p>
+<p>每批最多 5,000 个文件，每个原始相对路径最多 2,048 UTF-16 单元，名称最多 1,024，总路径≤1,000,000 单元；大小和时间必须为准确可表示的安全整数。无效批次不替换已存在预览；不能处理不带相对路径的文件夹选择。文件内容、绝对路径、设备身份均不获取。</p>
+<p>本页面不存储选择信息，关闭或刷新即清除；下载的 JSON 包含文件名、相对路径和时间等可能敏感的本地元数据，请勿随意分享。只有您点击“下载”才生成 JSON。</p>
+</details></section>
+</main>
+<script>
+"use strict";
+const VERSION="1.0";
+const LIMITS=Object.freeze({files:5000,nameUnits:1024,pathUnits:2048,totalPathUnits:1000000,pageSize:200});
+const GROUPS=Object.freeze({
+ documents:"txt md markdown pdf doc docx rtf odt pages",
+ spreadsheets:"xls xlsx xlsm csv tsv ods numbers",
+ presentations:"ppt pptx odp key",
+ images:"jpg jpeg png gif webp bmp tif tiff svg ico heic heif avif",
+ audio:"mp3 wav flac aac m4a ogg opus wma",
+ video:"mp4 mov mkv avi webm m4v wmv mpg mpeg",
+ archives:"zip rar 7z gz bz2 xz tar tgz",
+ code:"js mjs cjs ts jsx tsx py html htm css json xml yml yaml cpp c h java rs go sh bat ps1 sql"
+});
+const EXT_MAP=new Map();
+for(const [group,words] of Object.entries(GROUPS)) for(const ext of words.split(" ")) EXT_MAP.set(ext,group);
+const CHINESE=Object.freeze({documents:"文档",spreadsheets:"表格",presentations:"演示",images:"图片",audio:"音频",video:"视频",archives:"压缩包",code:"代码/数据",others:"其他",no_extension:"无扩展名"});
+const RISK_LABEL=Object.freeze({
+ source_duplicate:"来源路径重复（无法区分实际文件）",
+ source_windows_collision:"来源路径近似大小写/尾点尾空格冲突",
+ source_file_directory_conflict:"来源元数据中文件与目录占位冲突",
+ source_file_directory_windows_conflict:"来源元数据中近似 Windows 文件与目录占位冲突",
+ same_name:"原始名称完全相同",
+ same_name_windows:"原始名称近似大小写/尾点尾空格相同",
+ target_collision:"目标建议完全相同（不得覆盖）",
+ target_windows_collision:"目标建议近似 Windows 冲突（不得覆盖）",
+ windows_forbidden_character:"Windows 禁用字符",
+ windows_trailing_dot_space:"Windows 尾点/尾空格",
+ windows_reserved_name:"Windows 设备保留名",
+ windows_component_length:"Windows 路径分量超过255 UTF-16",
+ windows_unpaired_surrogate:"未配对代理字符",
+ windows_empty_fold:"Windows 近似名称为空",
+ windows_relative_length:"相对路径超过259 UTF-16（兼容性警告）"
+});
+function asciiLower(value){return value.replace(/[A-Z]/g,c=>String.fromCharCode(c.charCodeAt(0)+32));}
+function extensionOf(name){
+ const dot=name.lastIndexOf(".");
+ return dot>0&&dot<name.length-1?asciiLower(name.slice(dot+1)):"";
+}
+function classify(name){const extension=extensionOf(name);return {extension,category:extension?EXT_MAP.get(extension)||"others":"no_extension"};}
+function trimWinEnd(component){return component.replace(/[. ]+$/g,"");}
+function winKey(path){return path.split("/").map(c=>trimWinEnd(c).toUpperCase()).join("/");}
+function unpairedSurrogate(s){
+ for(let i=0;i<s.length;i++){const x=s.charCodeAt(i);
+  if(x>=0xd800&&x<=0xdbff){const y=s.charCodeAt(i+1);if(!(y>=0xdc00&&y<=0xdfff))return true;i++;}
+  else if(x>=0xdc00&&x<=0xdfff)return true;
+ }return false;
+}
+function checkWindowsPath(path,scope){
+ const issues=[];
+ function add(code,componentIndex,component){issues.push({code,scope,componentIndex,component});}
+ const parts=path.split("/");
+ parts.forEach((part,i)=>{
+  if(/[\x00-\x1f<>:"\\|?*]/.test(part))add("windows_forbidden_character",i,part);
+  if(/[. ]$/.test(part))add("windows_trailing_dot_space",i,part);
+  if(part.length>255)add("windows_component_length",i,part);
+  if(unpairedSurrogate(part))add("windows_unpaired_surrogate",i,part);
+  const trimmed=trimWinEnd(part), stem=trimmed.split(".")[0].replace(/ +$/g,"").toUpperCase();
+  if(/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/.test(stem))add("windows_reserved_name",i,part);
+  if(trimmed.length===0)add("windows_empty_fold",i,part);
+ });
+ if(path.length>259)add("windows_relative_length",null,null);
+ return issues;
+}
+function readMetadata(fileList,sourceKind){
+ if(!["folder","files"].includes(sourceKind))throw new Error("未知选择类型。");
+ if(!fileList||!Number.isSafeInteger(fileList.length)||fileList.length<1)throw new Error("没有可用文件。");
+ if(fileList.length>LIMITS.files)throw new Error("文件数超过 "+LIMITS.files+"，请缩小范围。");
+ const result=[];let totalPathUnits=0;
+ for(let i=0;i<fileList.length;i++){
+  try{
+   const file=fileList[i];
+   // Explicit metadata whitelist: no text(), arrayBuffer(), stream(), slice(), FileReader, actual path or MIME.
+   const name=file.name, path=sourceKind==="folder"?file.webkitRelativePath:name, size=file.size, modified=file.lastModified;
+   if(typeof name!=="string"||name.length===0||name.length>LIMITS.nameUnits||name.includes("/")||name==="."||name==="..")throw new Error("名称无效或超限");
+   if(typeof path!=="string"||path.length===0||path.length>LIMITS.pathUnits)throw new Error("相对路径缺失或超限");
+   const parts=path.split("/");
+   if(parts.some(p=>p===""||p==="."||p==="..")||parts.at(-1)!==name||(sourceKind==="folder"&&(parts.length<2||/^[A-Za-z]:$/.test(parts[0]))))throw new Error("相对路径结构不合法，或末分量与名称不符");
+   totalPathUnits+=path.length;
+   if(totalPathUnits>LIMITS.totalPathUnits)throw new Error("累计路径长度超过限制");
+   if(!Number.isSafeInteger(size)||size<0)throw new Error("大小不是可准确表示的非负整数");
+   if(!Number.isSafeInteger(modified))throw new Error("修改时间不是安全整数");
+   const date=new Date(modified),year=date.getUTCFullYear();
+   if(!Number.isFinite(date.getTime())||year<0||year>9999)throw new Error("修改时间超出UTC年份0000–9999");
+   const modifiedUtc=date.toISOString(),monthUtc=modifiedUtc.slice(0,7),kind=classify(name);
+   result.push(Object.freeze({id:"F"+String(i+1).padStart(5,"0"),sourcePath:path,name,sizeBytes:size,lastModifiedMs:modified,modifiedUtc,monthUtc,extension:kind.extension,category:kind.category}));
+  }catch(error){throw new Error("记录 "+(i+1)+"：" +(error instanceof Error?error.message:String(error))+"。");}
+ }
+ return Object.freeze(result);
+}
+function buildPlan(metadata,sourceKind,mode){
+ if(!["type","date","type-date"].includes(mode))throw new Error("未知分类规则。");
+ let bytes=0n;
+ const rows=metadata.map(file=>{
+  const dirs=mode==="type"?[file.category]:mode==="date"?[file.monthUtc]:[file.category,file.monthUtc];
+  const targetPath=[...dirs,file.name].join("/");
+  const pathIssues=[...checkWindowsPath(file.sourcePath,"source"),...checkWindowsPath(targetPath,"target")];
+  bytes+=BigInt(file.sizeBytes);
+  return {...file,targetPath,pathIssues,risks:[...new Set(pathIssues.map(x=>x.code))],groupRefs:[],reviewStatus:"not_executed_preview"};
+ });
+ const groups=[];
+ function addGroups(code,pick,distinct){
+  const index=new Map();
+  for(const row of rows){const key=pick(row);if(!index.has(key))index.set(key,[]);index.get(key).push(row);}
+  for(const [key,members] of index){
+   if(members.length<2||(distinct&&new Set(members.map(distinct)).size<2))continue;
+   const id="G"+String(groups.length+1).padStart(5,"0");
+   groups.push({id,code,key,recordIds:members.map(row=>row.id)});
+   for(const row of members){row.risks.push(code);row.groupRefs.push(id);}
+  }
+ }
+ // File/directory occupation ambiguity, including cases possible on case-sensitive sources.
+ // Trie avoids materializing all long path prefixes or all pairwise conflicts.
+ function markFileDirectoryConflicts(fold,code,exclude){
+  const create=()=>({children:new Map(),files:[]}),root=create();
+  for(const row of rows){
+   let node=root;for(const segment of row.sourcePath.split("/")){
+    const key=fold?trimWinEnd(segment).toUpperCase():segment;
+    if(!node.children.has(key))node.children.set(key,create());
+    node=node.children.get(key);
+   }node.files.push(row);
+  }
+  const stack=[[root,false]];
+  while(stack.length){const [node,ancestor]=stack.pop(),occupied=node.files.length>0;
+   if(occupied&&(ancestor||node.children.size))for(const row of node.files){if(!exclude||!row.risks.includes(exclude))row.risks.push(code);}
+   for(const child of node.children.values())stack.push([child,ancestor||occupied]);
+  }
+ }
+ markFileDirectoryConflicts(false,"source_file_directory_conflict");
+ markFileDirectoryConflicts(true,"source_file_directory_windows_conflict","source_file_directory_conflict");
+ addGroups("source_duplicate",r=>r.sourcePath);
+ addGroups("source_windows_collision",r=>winKey(r.sourcePath),r=>r.sourcePath);
+ addGroups("same_name",r=>r.name);
+ addGroups("same_name_windows",r=>winKey(r.name),r=>r.name);
+ addGroups("target_collision",r=>r.targetPath);
+ addGroups("target_windows_collision",r=>winKey(r.targetPath),r=>r.targetPath);
+ let review=0;
+ for(const row of rows){if(row.risks.length){row.reviewStatus="not_executed_review_required";review++;}}
+ return {schema:"file-organizer-plan/v1",version:VERSION,status:"not_executed",sourceKind,mode,targetRoot:"hypothetical_new_empty_directory",rules:{
+  classification:"last non-leading non-terminal dot extension; ASCII A-Z lower only",categories:Object.fromEntries(Object.entries(GROUPS).map(([k,v])=>[k,v.split(" ")])),
+  date:"browser File.lastModified in UTC (not creation time)",windowsComparison:"per slash-separated component: strip trailing ASCII dots/spaces, then ECMAScript toUpperCase; approximate only",
+  sameNameWarning:"name groups across all selected records; not necessarily target collisions",contentRead:false,fileOperationsExecuted:false,existingTargetChecked:false,
+  sourcePath:"folder=original webkitRelativePath with root; files=original name only",limits:{...LIMITS}
+ },summary:{records:rows.length,totalBytes:bytes.toString(),reviewRequired:review,withoutDetectedRisk:rows.length-review,collisionGroups:groups.length},
+ groups,records:rows};
+}
+const $=id=>document.getElementById(id);
+const state={metadata:null,plan:null,sourceKind:null,error:"",page:0};
+function cell(tr,content,cls){const td=document.createElement("td");td.textContent=String(content);if(cls)td.className=cls;tr.append(td);return td;}
+function render(){
+ const plan=state.plan,rows=plan?plan.records:[],view=$("viewMode").value;
+ $("metricFiles").textContent=String(rows.length);
+ $("metricBytes").textContent=plan?plan.summary.totalBytes:"0";
+ $("metricReview").textContent=plan?String(plan.summary.reviewRequired):"0";
+ $("metricClear").textContent=plan?String(plan.summary.withoutDetectedRisk):"0";
+ $("exportPlan").disabled=!plan;
+ $("statusText").textContent=plan?(state.error?"本次选择失败；下方及下载仍为上一次有效选择。":"已成功建立未执行计划。")+" 来源："+(plan.sourceKind==="folder"?"文件夹相对路径":"多文件名称")+"，共 "+rows.length+" 条。":"尚未选择有效文件。";
+ $("errorText").hidden=!state.error;$("errorText").textContent=state.error;
+ const shown=view==="review"?rows.filter(r=>r.risks.length):view==="clear"?rows.filter(r=>!r.risks.length):rows;
+ const pages=Math.max(1,Math.ceil(shown.length/LIMITS.pageSize));
+ state.page=Math.max(0,Math.min(state.page,pages-1));
+ $("pageInfo").textContent=shown.length?"符合 "+shown.length+" / "+rows.length+" 条，第 "+(state.page+1)+" / "+pages+" 页":"暂无符合记录";
+ $("prevPage").disabled=state.page===0;$("nextPage").disabled=state.page>=pages-1;
+ const body=$("rows");body.replaceChildren();
+ const frag=document.createDocumentFragment();
+ for(const row of shown.slice(state.page*LIMITS.pageSize,(state.page+1)*LIMITS.pageSize)){
+  const tr=document.createElement("tr");
+  cell(tr,row.id);cell(tr,row.sourcePath,"path");cell(tr,row.sizeBytes);cell(tr,row.modifiedUtc+"\n"+CHINESE[row.category]+"（"+row.category+"）");
+  cell(tr,row.targetPath,"path");
+  const details=row.risks.length?row.risks.map(code=>RISK_LABEL[code]||code).join("\n")+(row.groupRefs.length?"\n组 "+row.groupRefs.join("，"):""):"未发现规则风险；仍需人工核查实际目录";
+  cell(tr,details,row.risks.length?"review":"clear");frag.append(tr);
+ }
+ body.append(frag);
+}
+function selectFiles(event,kind){
+ const input=event.target,list=input.files;
+ if(!list||list.length===0){input.value="";return;}
+ try{
+ const candidate=readMetadata(list,kind);
+ const plan=buildPlan(candidate,kind,$("groupMode").value);
+ state.metadata=candidate;state.sourceKind=kind;state.plan=plan;state.page=0;state.error="";
+ }catch(error){state.error=error instanceof Error?error.message:String(error);}
+ input.value="";render();
+}
+$("folderInput").addEventListener("change",e=>selectFiles(e,"folder"));
+$("filesInput").addEventListener("change",e=>selectFiles(e,"files"));
+$("groupMode").addEventListener("change",()=>{
+ if(!state.metadata)return;
+ try{state.plan=buildPlan(state.metadata,state.sourceKind,$("groupMode").value);state.page=0;render();}
+ catch(error){state.error=error instanceof Error?error.message:String(error);$("groupMode").value=state.plan.mode;render();}
+});
+$("viewMode").addEventListener("change",()=>{state.page=0;render();});
+$("prevPage").addEventListener("click",()=>{if(state.page>0){state.page--;render();}});
+$("nextPage").addEventListener("click",()=>{if(!$("nextPage").disabled){state.page++;render();}});
+$("clearSelection").addEventListener("click",()=>{
+ state.metadata=null;state.plan=null;state.sourceKind=null;state.error="";state.page=0;
+ $("folderInput").value="";$("filesInput").value="";$("viewMode").value="all";render();
+});
+$("exportPlan").addEventListener("click",()=>{
+ if(!state.plan)return;
+ try{
+ const blob=new Blob([JSON.stringify(state.plan,null,2)+"\n"],{type:"application/json;charset=utf-8"});
+ const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="文件整理计划-尚未执行.json";
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }catch(error){state.error="下载失败；未执行任何文件操作。"+(error instanceof Error?error.message:String(error));render();}
+});
+if(!("webkitdirectory" in $("folderInput"))) $("folderInput").title="浏览器可能不支持文件夹选择，请使用普通文件选择。";
+render();
+</script>
+</body>
+</html>
